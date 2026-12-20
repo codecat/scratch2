@@ -178,4 +178,12 @@ void test_string()
 	S2_TEST(strEmpty2.allocsize() == 0);
 	strEmpty2.append("test");
 	S2_TEST(strEmpty2 == "test");
+
+	str = "TestText";
+	S2_TEST(str.contains("Test"));
+	S2_TEST(str.contains_nocase("test"));
+	S2_TEST(str.contains("Text"));
+	S2_TEST(str.contains_nocase("text"));
+	S2_TEST(!str.contains("Telt"));
+	S2_TEST(!str.contains_nocase("telt"));
 }

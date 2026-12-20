@@ -386,6 +386,7 @@ bool s2::string::contains_nocase(const char* sz) const
 			}
 			matched++;
 		} else {
+			i -= matched;
 			matched = 0;
 		}
 	}
