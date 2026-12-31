@@ -61,9 +61,11 @@ namespace s2
 		newlinemode m_newlines = newlinemode::lf;
 
 		char* m_readData = nullptr;
+		size_t m_readCapacity = 0;
 
 	private:
 		file(const file &copy);
+		void reserve_read_buffer(size_t capacity);
 
 	public:
 		file();
@@ -88,6 +90,7 @@ namespace s2
 
 		void set_newline(newlinemode mode);
 
+		// Read a complete line without its LF or CRLF. The buffer is shared with readtoend().
 		const char* readline();
 		const char* readtoend(size_t* out_size = nullptr);
 
@@ -133,6 +136,9 @@ namespace s2
 #include <cstdio>
 #include <cstdlib>
 #include <cstdarg>
+#include <cerrno>
+#include <climits>
+#include <cstdint>
 
 #if defined(_MSC_VER)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -342,34 +348,62 @@ void s2::file::set_newline(newlinemode mode)
 	m_newlines = mode;
 }
 
+void s2::file::reserve_read_buffer(size_t capacity)
+{
+	if (capacity <= m_readCapacity) {
+		return;
+	}
+
+	char* data = (char*)realloc(m_readData, capacity);
+	if (data == nullptr) {
+		throw s2::fileexception(ENOMEM);
+	}
+	m_readData = data;
+	m_readCapacity = capacity;
+}
+
 const char* s2::file::readline()
 {
 	if (m_fh == nullptr) {
 		return "";
 	}
 
-	if (m_readData == nullptr) {
-		m_readData = (char*)malloc(S2_FILE_READLINE_BUFFERSIZE + 1);
-	}
+	static_assert(S2_FILE_READLINE_BUFFERSIZE >= 2, "readline needs space for a character and a terminator");
+	reserve_read_buffer(S2_FILE_READLINE_BUFFERSIZE);
 
-	if (fgets(m_readData, S2_FILE_READLINE_BUFFERSIZE, (FILE*)m_fh) == nullptr) {
-		return "";
-	}
+	size_t len = 0;
+	while (true) {
+		size_t space = m_readCapacity - len;
+		int count = space > INT_MAX ? INT_MAX : (int)space;
+		if (fgets(m_readData + len, count, (FILE*)m_fh) == nullptr) {
+			if (len == 0 || ferror((FILE*)m_fh)) {
+				return "";
+			}
+			break;
+		}
 
-	size_t len = strlen(m_readData);
-	if (len > 0) {
-		char &lastChar = m_readData[len - 1];
-		if (lastChar == '\n' || lastChar == '\r') {
-			lastChar = '\0';
+		size_t chunk = strlen(m_readData + len);
+		len += chunk;
+		if (chunk < (size_t)count - 1 || m_readData[len - 1] == '\n') {
+			break;
+		}
+
+		if (len + 1 == m_readCapacity) {
+			if (m_readCapacity > SIZE_MAX / 2) {
+				throw s2::fileexception(ENOMEM);
+			}
+			reserve_read_buffer(m_readCapacity * 2);
 		}
 	}
-	if (len > 1) {
-		char &almostLastChar = m_readData[len - 2];
-		if (almostLastChar == '\n' || almostLastChar == '\r') {
-			almostLastChar = '\0';
-		}
-	}
 
+	// The CR and LF can arrive in separate reads.
+	if (len > 0 && m_readData[len - 1] == '\n') {
+		len--;
+	}
+	if (len > 0 && m_readData[len - 1] == '\r') {
+		len--;
+	}
+	m_readData[len] = '\0';
 	return m_readData;
 }
 
@@ -379,12 +413,11 @@ const char* s2::file::readtoend(size_t* out_size)
 		return nullptr;
 	}
 
-	if (m_readData != nullptr) {
-		free(m_readData);
-	}
-
 	size_t readsize = size() - pos();
-	m_readData = (char*)malloc(readsize + 1);
+	if (readsize == SIZE_MAX) {
+		throw s2::fileexception(ENOMEM);
+	}
+	reserve_read_buffer(readsize + 1);
 	m_readData[readsize] = '\0';
 
 	read(m_readData, readsize);

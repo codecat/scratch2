@@ -94,5 +94,48 @@ void test_file()
 		S2_TEST(!strcmp(textFile.readline(), "Line 3"));
 	}
 
+	{
+		char longLine[6 * 1024 + 1];
+		for (size_t i = 0; i < sizeof(longLine) - 1; i++) {
+			longLine[i] = 'a' + (i % 26);
+		}
+		longLine[sizeof(longLine) - 1] = '\0';
+
+		s2::file textFile("test.txt");
+		textFile.open(s2::filemode::write);
+		textFile.writeline(longLine);
+		textFile.writeline("next");
+		textFile.writeline();
+		textFile.writestring(longLine);
+		textFile.close();
+
+		textFile.open(s2::filemode::read);
+		S2_TEST(!strcmp(textFile.readline(), longLine));
+		S2_TEST(textFile.pos() == sizeof(longLine));
+		S2_TEST(!strcmp(textFile.readline(), "next"));
+		S2_TEST(!strcmp(textFile.readline(), ""));
+		S2_TEST(!strcmp(textFile.readline(), longLine));
+		S2_TEST(textFile.eof());
+		S2_TEST(!strcmp(textFile.readline(), ""));
+	}
+
+	{
+		// The CR fits in the initial 1023-byte read, but the LF does not.
+		char line[1023];
+		memset(line, 'x', sizeof(line) - 1);
+		line[sizeof(line) - 1] = '\0';
+
+		s2::file textFile("test.txt");
+		textFile.open(s2::filemode::write);
+		textFile.set_newline(s2::newlinemode::crlf);
+		textFile.writeline(line);
+		textFile.writestring("tail");
+		textFile.close();
+
+		textFile.open(s2::filemode::read);
+		S2_TEST(!strcmp(textFile.readline(), line));
+		S2_TEST(!strcmp(textFile.readtoend(), "tail"));
+	}
+
 	S2_TEST(_numBarInstances == 0);
 }
